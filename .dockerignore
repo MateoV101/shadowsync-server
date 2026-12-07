@@ -1,0 +1,16 @@
+.git
+.github
+.githooks
+bin/
+deploy/.env
+deploy/*.key
+deploy/master.key
+**/master.key
+**/*.pem
+data/
+ss-data/
+**/ss-data/
+docs/
+cover.out
+*.test
+.DS_Store

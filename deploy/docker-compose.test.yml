@@ -1,0 +1,39 @@
+services:
+  pg-test:
+    image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    command: postgres -c fsync=off -c max_connections=300
+    environment:
+      POSTGRES_USER: ss
+      POSTGRES_PASSWORD: ss
+      POSTGRES_DB: ss
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ss"]
+      interval: 2s
+      retries: 30
+
+  s3-test:
+    image: chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        printf '{"identities":[{"name":"shadowsync","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}\n' "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /etc/seaweedfs/s3.json
+        chown seaweed:seaweed /etc/seaweedfs/s3.json
+        exec /entrypoint.sh server -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3 -s3.ip.bind=0.0.0.0 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -s3.iam=false -s3.port.iceberg=0 -s3.port.lance=0 -master.volumeSizeLimitMB=64 -volume.max=100
+    environment:
+      S3_ACCESS_KEY: shadowsync
+      S3_SECRET_KEY: shadowsync-test-secret
+    ports:
+      - "127.0.0.1:9000:8333"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/healthz && wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 2s
+      retries: 30

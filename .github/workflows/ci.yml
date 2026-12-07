@@ -1,0 +1,75 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+env:
+  GO_VERSION: "1.27.4"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_USER: ss
+          POSTGRES_PASSWORD: ss
+          POSTGRES_DB: ss
+          POSTGRES_INITDB_ARGS: -c max_connections=300 -c fsync=off
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U ss"
+          --health-interval 2s
+          --health-retries 30
+    env:
+      SS_TEST_DATABASE_URL: postgres://ss:ss@localhost:5432/ss?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go vet ./... && go build ./...
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+        with:
+          version: v2.15.0
+      - run: go test -race -coverpkg=./... -coverprofile=cover.out ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+  cross:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [linux/amd64, linux/arm64, darwin/arm64, windows/amd64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build ./cmd/ss-server
+        env:
+          t: ${{ matrix.target }}
+  s3:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_USER: ss
+          POSTGRES_PASSWORD: ss
+          POSTGRES_DB: ss
+          POSTGRES_INITDB_ARGS: -c max_connections=300 -c fsync=off
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U ss"
+          --health-interval 2s
+          --health-retries 30
+    env:
+      SS_TEST_DATABASE_URL: postgres://ss:ss@localhost:5432/ss?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: docker compose -f deploy/docker-compose.test.yml up -d --wait s3-test
+      - run: SS_TEST_S3=1 go test ./test/e2e/...

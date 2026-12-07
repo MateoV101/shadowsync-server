@@ -1,0 +1,77 @@
+version: "2"
+run:
+  timeout: 5m
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - noctx
+    - errorlint
+    - gosec
+    - gocritic
+    - revive
+    - misspell
+    - unparam
+    - nilerr
+    - rowserrcheck
+    - sqlclosecheck
+    - contextcheck
+    - copyloopvar
+    - intrange
+    - usestdlibvars
+    - sloglint
+    - errname
+    - forcetypeassert
+    - nolintlint
+    - unconvert
+    - durationcheck
+    - thelper
+    - tparallel
+    - gocyclo
+  settings:
+    errcheck:
+      exclude-functions:
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - (io.Closer).Close
+        - (*archive/zip.ReadCloser).Close
+        - (*os.File).Close
+        - os.Remove
+    gosec:
+      excludes:
+        - G304
+        - G306
+        - G104
+    gocyclo:
+      min-complexity: 25
+    gocritic:
+      enabled-tags: [diagnostic, performance]
+      disabled-checks: [hugeParam]
+    revive:
+      rules:
+        - name: unused-parameter
+        - name: redefines-builtin-id
+        - name: error-strings
+        - name: error-naming
+        - name: context-as-argument
+        - name: var-naming
+    staticcheck:
+      checks: ["all", "-ST1000", "-ST1003", "-QF1001"]
+    sloglint:
+      static-msg: true
+      key-naming-case: snake
+    misspell: {}
+  exclusions:
+    presets: [std-error-handling]
+    rules:
+      - path: internal/testclient/
+        linters: [gosec, bodyclose]
+      - path: _test\.go
+        linters: [gosec, forcetypeassert, gocyclo, noctx, unparam, contextcheck]
+      - path: test/e2e/gzip_test\.go
+        linters: [bodyclose]
+formatters:
+  enable: [gofmt, goimports]
+  settings:
+    goimports:
+      local-prefixes: [github.com/MateoV101/shadowsync-server]
