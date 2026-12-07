@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+golangci-lint fmt --diff
+go vet ./...
+if git rev-parse --verify -q HEAD >/dev/null; then
+	golangci-lint run --new-from-rev=HEAD
+else
+	golangci-lint run
+fi

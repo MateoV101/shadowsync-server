@@ -1,0 +1,65 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions: { contents: write, id-token: write, attestations: write }
+env:
+  GO_VERSION: "1.27.4"
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with: { go-version: "${{ env.GO_VERSION }}", cache: false }
+      - name: check the tag matches VERSION
+        run: test "${GITHUB_REF_NAME#v}" = "$(cat VERSION)"
+      - name: build
+        run: scripts/release.sh "${GITHUB_REF_NAME#v}" dist/release
+      - name: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with: { subject-path: "dist/release/*" }
+      - name: publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          pre=()
+          case "$GITHUB_REF_NAME" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/release/* "${pre[@]}" --title "ss-server ${GITHUB_REF_NAME#v}" --notes "See CHANGELOG.md for what changed. The Docker image is built from deploy/Dockerfile."
+  image:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write, id-token: write, attestations: write }
+    env:
+      IMAGE: ghcr.io/mateov101/shadowsync-server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - name: check the tag matches VERSION
+        id: version
+        run: |
+          test "${GITHUB_REF_NAME#v}" = "$(cat VERSION)"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: "${{ github.actor }}"
+          password: "${{ secrets.GITHUB_TOKEN }}"
+      - name: build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: deploy/Dockerfile
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ !contains(steps.version.outputs.version, '-') && format('{0}:latest', env.IMAGE) || '' }}
+      - name: attest the image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

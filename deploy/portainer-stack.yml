@@ -1,0 +1,81 @@
+services:
+  ss:
+    image: ${SS_IMAGE:-ghcr.io/mateov101/shadowsync-server:1.0.0}
+    environment:
+      SS_STORAGE: s3
+      SS_DATABASE_URL: postgres://shadowsync:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/shadowsync?sslmode=disable
+      SS_HOSTS: ${SS_HOSTS:?set SS_HOSTS}
+      SS_S3_ENDPOINT: seaweedfs:8333
+      SS_S3_BUCKET: shadowsync
+      SS_S3_ACCESS_KEY: ${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-shadowsync}}
+      SS_S3_SECRET_KEY: ${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:?set S3_SECRET_KEY}}
+      SS_MASTER_KEY_FILE: /run/secrets/master_key
+    volumes:
+      - ss-data:/data
+      - shadowsync-secrets:/run/secrets:ro
+    ports:
+      - "${SS_BIND:-127.0.0.1}:8443:8443"
+      - "${SS_BIND:-127.0.0.1}:8444:8444"
+      - "${SS_CONSOLE_BIND:-127.0.0.1}:8445:8445"
+    networks: [internal, edge]
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9}
+    environment:
+      POSTGRES_USER: shadowsync
+      POSTGRES_DB: shadowsync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "shadowsync", "-d", "shadowsync"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  seaweedfs:
+    image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        : "$${S3_ACCESS_KEY:?}" "$${S3_SECRET_KEY:?}"
+        case "$$S3_ACCESS_KEY$$S3_SECRET_KEY" in
+          *[!A-Za-z0-9._~+/=-]*) echo "S3_ACCESS_KEY and S3_SECRET_KEY may only contain letters, digits and . _ ~ + / = -" >&2; exit 1 ;;
+        esac
+        umask 077
+        printf '{"identities":[{"name":"shadowsync","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}\n' "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /etc/seaweedfs/s3.json
+        chown seaweed:seaweed /etc/seaweedfs/s3.json
+        exec /entrypoint.sh server -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3 -s3.ip.bind=0.0.0.0 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -s3.iam=false -s3.port.iceberg=0 -s3.port.lance=0
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-shadowsync}}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:?set S3_SECRET_KEY}}
+    volumes:
+      - seaweedfs-data:/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/healthz && wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 5s
+      start_period: 30s
+      retries: 30
+    restart: unless-stopped
+
+networks:
+  internal:
+    internal: true
+  edge: {}
+
+volumes:
+  ss-data:
+  seaweedfs-data:
+  pg-data:
+  shadowsync-secrets:
+    external: true
